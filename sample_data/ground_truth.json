@@ -1,0 +1,96 @@
+{
+  "planted": [
+    {
+      "id": "P1",
+      "name": "Evening (19-21h) orders are ~45% larger",
+      "type": "time_pattern",
+      "required_columns": [
+        "timestamp"
+      ]
+    },
+    {
+      "id": "P2",
+      "name": "Delivery orders ~35% larger, takeaway ~20% smaller",
+      "type": "group_difference",
+      "required_columns": [
+        "channel",
+        "order_total_npr"
+      ]
+    },
+    {
+      "id": "P3",
+      "name": "Category drives unit price",
+      "type": "category_numeric",
+      "required_columns": [
+        "category",
+        "unit_price"
+      ]
+    },
+    {
+      "id": "P4",
+      "name": "Longer waits -> lower rating (strong negative correlation)",
+      "type": "correlation",
+      "required_columns": [
+        "wait_minutes",
+        "rating"
+      ]
+    },
+    {
+      "id": "P5",
+      "name": "More staff -> shorter waits (moderate negative correlation)",
+      "type": "correlation",
+      "required_columns": [
+        "staff_on_shift",
+        "wait_minutes"
+      ]
+    },
+    {
+      "id": "P6",
+      "name": "Discount lifts quantity only on delivery (interaction)",
+      "type": "interaction",
+      "required_columns": [
+        "channel",
+        "discount_pct",
+        "quantity"
+      ],
+      "min_match": 2
+    },
+    {
+      "id": "Q1",
+      "name": "feedback_notes ~38% missing",
+      "type": "data_quality",
+      "required_columns": [
+        "feedback_notes"
+      ]
+    },
+    {
+      "id": "Q2",
+      "name": "branch is constant",
+      "type": "data_quality",
+      "required_columns": [
+        "branch"
+      ]
+    },
+    {
+      "id": "Q3",
+      "name": "unit_price_copy duplicates unit_price",
+      "type": "data_quality",
+      "required_columns": [
+        "unit_price_copy"
+      ]
+    },
+    {
+      "id": "Q4",
+      "name": "order_total_npr has 12 extreme outliers",
+      "type": "data_quality",
+      "required_columns": [
+        "order_total_npr"
+      ]
+    }
+  ],
+  "decoy_columns": [
+    "random_noise",
+    "random_code",
+    "customer_age"
+  ]
+}
