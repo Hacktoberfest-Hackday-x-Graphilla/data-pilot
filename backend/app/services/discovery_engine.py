@@ -819,7 +819,7 @@ class DiscoveryEngine:
                 raw_s = float(c.get("discovery_score", 0.0))
                 if std_s > 1e-6:
                     z_clamped = max(-2.0, min(2.0, (raw_s - mean_s) / std_s))
-                    norm_scores[c["id"]] = round(0.70 * raw_s + 0.30 * (50.0 + 15.0 * z_clamped), 4)
+                    norm_scores[c["id"]] = round(0.85 * raw_s + 0.15 * (50.0 + 15.0 * z_clamped), 4)
                 else:
                     norm_scores[c["id"]] = raw_s
 
