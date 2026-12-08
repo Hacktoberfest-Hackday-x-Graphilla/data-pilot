@@ -410,3 +410,25 @@ def test_llm_shrink_protection_backfills_to_max_findings(discovery_df):
     first_finding = next(f for f in response.findings if f.id == first_id)
     assert first_finding.title == "Custom LLM Title"
 
+
+# 15. Test Cross-Type Score Normalization in Ranking
+def test_cross_type_score_normalization():
+    engine = DiscoveryEngine()
+    candidates = [
+        {"id": "dq_1", "type": "data_quality", "columns": ["a"], "discovery_score": 80.0},
+        {"id": "dq_2", "type": "data_quality", "columns": ["b"], "discovery_score": 78.0},
+        {"id": "dq_3", "type": "data_quality", "columns": ["c"], "discovery_score": 76.0},
+        {"id": "dq_4", "type": "data_quality", "columns": ["d"], "discovery_score": 60.0},
+        {"id": "grp_1", "type": "group_difference", "columns": ["cat1", "m1"], "discovery_score": 25.0},
+        {"id": "grp_2", "type": "group_difference", "columns": ["cat2", "m2"], "discovery_score": 55.0},
+    ]
+    ranked = engine._rank_candidates(candidates)
+    ranked_ids = [c["id"] for c in ranked]
+
+    # Top 1 per type guaranteed first (dq_1, grp_2), and weak dq_4 (60.0, z=-1.7) should not jump ahead of strong dq_2/dq_3
+    assert ranked_ids[0] == "dq_1"
+    assert ranked_ids[1] == "grp_2"
+    assert ranked_ids.index("dq_2") < ranked_ids.index("dq_4")
+    assert ranked_ids.index("dq_3") < ranked_ids.index("dq_4")
+
+

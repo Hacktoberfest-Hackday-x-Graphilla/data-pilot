@@ -94,7 +94,7 @@ class DiscoveryEngine:
 
         # 3. Deterministic Ranking & Redundancy Filtering (BEFORE LLM)
         ranked_candidates = self._rank_candidates(candidates)
-        pool_size = max(15, max_findings)
+        pool_size = max(25, max_findings)
         top_candidates = ranked_candidates[:pool_size]  # Pool for visualization & reasoning layer
 
         # Build verified, bounded visualizations deterministically from raw dataset
@@ -803,9 +803,25 @@ class DiscoveryEngine:
             t = item.get("type", "other")
             by_type.setdefault(t, []).append(item)
 
-        # Sort each type's candidates by score
-        for t in by_type:
-            by_type[t].sort(key=lambda c: c.get("discovery_score", 0.0), reverse=True)
+        # Sort each type's candidates by score and compute cross-type normalized rank scores
+        norm_scores: dict[str, float] = {}
+        for t, items in by_type.items():
+            items.sort(key=lambda c: c.get("discovery_score", 0.0), reverse=True)
+            scores = [float(c.get("discovery_score", 0.0)) for c in items]
+            if len(scores) >= 2:
+                mean_s = float(np.mean(scores))
+                std_s = float(np.std(scores, ddof=0))
+            else:
+                mean_s = 0.0
+                std_s = 0.0
+
+            for c in items:
+                raw_s = float(c.get("discovery_score", 0.0))
+                if std_s > 1e-6:
+                    z_clamped = max(-2.0, min(2.0, (raw_s - mean_s) / std_s))
+                    norm_scores[c["id"]] = round(0.70 * raw_s + 0.30 * (50.0 + 15.0 * z_clamped), 4)
+                else:
+                    norm_scores[c["id"]] = raw_s
 
         # Interleave across discovery types in priority order
         priority_order = [
@@ -816,7 +832,6 @@ class DiscoveryEngine:
             "interaction",
             "category_numeric",
         ]
-
 
         ranked: list[dict[str, Any]] = []
         seen_ids: set[str] = set()
@@ -830,8 +845,11 @@ class DiscoveryEngine:
                     ranked.append(cand)
                     seen_ids.add(cand["id"])
 
-        # Pass 2: Fill remainder ordered strictly by discovery score
-        adjusted.sort(key=lambda c: c.get("discovery_score", 0.0), reverse=True)
+        # Pass 2: Fill remainder ordered by cross-type normalized rank score
+        adjusted.sort(
+            key=lambda c: (norm_scores.get(c["id"], 0.0), c.get("discovery_score", 0.0)),
+            reverse=True,
+        )
         for item in adjusted:
             if item["id"] not in seen_ids:
                 ranked.append(item)

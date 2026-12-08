@@ -3,6 +3,10 @@
 .env.local
 .env.*.local
 
+# Persisted runtime datasets
+.data/
+backend/.data/
+
 # DevRelay binary
 dev_mlh_mcp_server.exe
 *.tmp

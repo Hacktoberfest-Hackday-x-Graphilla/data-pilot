@@ -121,3 +121,31 @@ def test_list_and_delete_endpoints_disabled():
     assert client.delete(f"/api/v1/datasets/{dataset_id}").status_code in (404, 405)
 
 
+def test_dataset_store_disk_persistence(tmp_path):
+    from app.services.dataset_store import DatasetStore
+
+    store1 = DatasetStore(storage_dir=tmp_path)
+    df = pd.DataFrame({"city": ["Kathmandu", "Pokhara"], "orders": [120, 85]})
+    summary = store1.add_dataset(df, filename="cities.csv")
+
+    # Simulate process restart with a fresh DatasetStore pointing at the same directory
+    store2 = DatasetStore(storage_dir=tmp_path)
+    loaded_meta = store2.get_metadata(summary.dataset_id)
+    loaded_df = store2.get_dataset(summary.dataset_id)
+
+    assert loaded_meta is not None
+    assert loaded_meta["filename"] == "cities.csv"
+    assert loaded_meta["row_count"] == 2
+    assert loaded_df is not None
+    assert loaded_df.equals(df)
+
+    # Path traversal / invalid IDs must safely return None
+    assert store2.get_dataset("../evil") is None
+    assert store2.get_metadata("../evil") is None
+
+    # Deleting removes persisted files as well
+    assert store2.delete_dataset(summary.dataset_id) is True
+    assert store2.get_dataset(summary.dataset_id) is None
+
+
+

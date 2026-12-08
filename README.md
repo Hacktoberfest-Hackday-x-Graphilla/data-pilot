@@ -90,12 +90,12 @@ datapoilot/
 │   │   ├── services/
 │   │   │   ├── discovery_engine.py # Statistical discovery algorithms & LLM synthesis
 │   │   │   ├── ai_agent.py      # Agent orchestration & multi-turn execution
-│   │   │   ├── dataset_store.py # In-memory DataFrame store
+│   │   │   ├── dataset_store.py # Disk-backed dataset store with in-memory cache
 │   │   │   └── providers/       # Gemini and OpenAI-compatible Gemma providers
 │   │   ├── tools/               # Modular analytical tools (profiling, correlations, etc.)
 │   │   ├── config.py            # Pydantic Settings & environment variables
 │   │   └── main.py              # FastAPI app initialization & CORS middleware
-│   └── tests/                   # 51 comprehensive pytest unit & integration tests
+│   └── tests/                   # 53 comprehensive pytest unit & integration tests
 │
 ├── frontend/
 │   ├── src/
@@ -252,7 +252,7 @@ Open your browser to `http://localhost:5173`. The Vite development server automa
 ## 🧪 Testing & Verification
 
 ### Running Backend Tests
-The backend test suite includes 51 tests covering API endpoints, dataset ingestion, all 6 discovery algorithms, LLM candidate validation, and error fallback modes:
+The backend test suite includes 53 tests covering API endpoints, dataset ingestion, all 6 discovery algorithms, LLM candidate validation, and error fallback modes:
 ```bash
 # From repository root:
 pytest backend/tests -v

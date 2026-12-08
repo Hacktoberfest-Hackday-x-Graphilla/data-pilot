@@ -24,7 +24,8 @@ class Settings(BaseSettings):
     
     # DataPilot storage & limits
     MAX_UPLOAD_SIZE_MB: int = 50
-    ALLOWED_EXTENSIONS: list[str] = [".csv"]
+    ALLOWED_EXTENSIONS: list[str] = [".csv", ".xlsx", ".xls"]
+    DATASET_STORAGE_DIR: str = str(ROOT_DIR / "backend" / ".data" / "datasets")
     
     model_config = SettingsConfigDict(
         env_file=str(ENV_PATH) if ENV_PATH.exists() else None,
