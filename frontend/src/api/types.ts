@@ -64,6 +64,7 @@ export interface DiscoveryFinding {
   caution?: string | null;
   importance: ImportanceLevel;
   discovery_score: number;
+  rank_reason?: string | null;
 }
 
 export interface DiscoverySummary {

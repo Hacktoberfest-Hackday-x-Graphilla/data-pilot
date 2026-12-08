@@ -148,4 +148,29 @@ def test_dataset_store_disk_persistence(tmp_path):
     assert store2.get_dataset(summary.dataset_id) is None
 
 
+def test_excel_upload_to_discovery_e2e():
+    df = pd.DataFrame({
+        "region": ["North"] * 12 + ["South"] * 12,
+        "units": list(range(1, 25)),
+        "revenue": [u * 100.0 if i < 12 else u * 25.0 for i, u in enumerate(range(1, 25))],
+    })
+    buffer = io.BytesIO()
+    df.to_excel(buffer, index=False, engine="openpyxl")
+    buffer.seek(0)
+
+    up_res = client.post(
+        "/api/v1/datasets/upload",
+        files={"file": ("sales.xlsx", buffer, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+    )
+    assert up_res.status_code == 201
+    dataset_id = up_res.json()["dataset_id"]
+
+    disc_res = client.post("/api/v1/discovery", json={"dataset_id": dataset_id, "max_findings": 5})
+    assert disc_res.status_code == 200
+    data = disc_res.json()
+    assert data["summary"]["findings_returned"] >= 2
+    assert all(f.get("rank_reason") for f in data["findings"])
+
+
+
 

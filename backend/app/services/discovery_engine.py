@@ -842,6 +842,7 @@ class DiscoveryEngine:
             if cat_list:
                 cand = cat_list[0]
                 if cand["id"] not in seen_ids:
+                    cand["rank_reason"] = f"Top {cat_type.replace('_', ' ')} signal (guaranteed category diversity)"
                     ranked.append(cand)
                     seen_ids.add(cand["id"])
 
@@ -852,6 +853,9 @@ class DiscoveryEngine:
         )
         for item in adjusted:
             if item["id"] not in seen_ids:
+                item["rank_reason"] = (
+                    f"Ranked by cross-type normalized score ({norm_scores.get(item['id'], 0.0):.1f})"
+                )
                 ranked.append(item)
                 seen_ids.add(item["id"])
 
@@ -955,11 +959,16 @@ class DiscoveryEngine:
             llm_findings = []
 
         # Backfill any shortfall from deterministic ranking so the list never shrinks below requested_count
-        if len(llm_findings) < requested_count:
+        llm_count = len(llm_findings)
+        if llm_count < requested_count:
             used_ids = {f.id for f in llm_findings}
             missing_candidates = [c for c in top_candidates if c["id"] not in used_ids]
-            needed = requested_count - len(llm_findings)
-            llm_findings.extend(self._deterministic_fallback_findings(missing_candidates[:needed]))
+            needed = requested_count - llm_count
+            backfilled = self._deterministic_fallback_findings(missing_candidates[:needed])
+            if llm_count > 0:
+                for bf in backfilled:
+                    bf.rank_reason = f"Deterministic back-fill after LLM returned {llm_count} of {requested_count}"
+            llm_findings.extend(backfilled)
 
         return llm_findings[:requested_count]
 
@@ -1028,6 +1037,7 @@ class DiscoveryEngine:
                     caution=caution,
                     importance=importance,
                     discovery_score=orig.get("discovery_score", 0.0),
+                    rank_reason=orig.get("rank_reason"),
                 )
             )
 
@@ -1055,6 +1065,7 @@ class DiscoveryEngine:
                     caution=c.get("caution"),
                     importance=c.get("importance", "medium"),
                     discovery_score=c.get("discovery_score", 0.0),
+                    rank_reason=c.get("rank_reason"),
                 )
             )
         return findings

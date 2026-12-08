@@ -55,13 +55,15 @@ export const DiscoveryCTA: React.FC<DiscoveryCTAProps> = ({
               <option value={5}>5</option>
               <option value={8}>8</option>
               <option value={10}>10</option>
+              <option value={12}>12</option>
+              <option value={15}>15</option>
             </select>
             <span>findings</span>
           </div>
         </div>
 
         <p className="text-[11px] text-zinc-400 pt-1 font-mono">
-          Statistical evidence calculated by DataPilot • Interpretation by AI
+          Statistical evidence calculated by DataPilot • 8–12 findings recommended for full coverage
         </p>
       </div>
     </div>

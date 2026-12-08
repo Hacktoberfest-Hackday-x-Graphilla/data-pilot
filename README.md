@@ -95,7 +95,7 @@ datapoilot/
 │   │   ├── tools/               # Modular analytical tools (profiling, correlations, etc.)
 │   │   ├── config.py            # Pydantic Settings & environment variables
 │   │   └── main.py              # FastAPI app initialization & CORS middleware
-│   └── tests/                   # 53 comprehensive pytest unit & integration tests
+│   └── tests/                   # 56 comprehensive pytest unit & integration tests
 │
 ├── frontend/
 │   ├── src/
@@ -252,7 +252,7 @@ Open your browser to `http://localhost:5173`. The Vite development server automa
 ## 🧪 Testing & Verification
 
 ### Running Backend Tests
-The backend test suite includes 53 tests covering API endpoints, dataset ingestion, all 6 discovery algorithms, LLM candidate validation, and error fallback modes:
+The backend test suite includes 56 tests covering API endpoints, dataset ingestion, all 6 discovery algorithms, LLM candidate validation, and error fallback modes:
 ```bash
 # From repository root:
 pytest backend/tests -v

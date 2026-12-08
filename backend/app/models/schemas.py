@@ -99,6 +99,7 @@ class DiscoveryFinding(BaseModel):
     caution: Optional[str] = Field(default=None, description="Cautionary context regarding causation or sample limitations")
     importance: str = Field(default="medium", description="Importance rating: high, medium, low")
     discovery_score: float = Field(default=0.0, description="Deterministic statistical score before LLM ranking")
+    rank_reason: Optional[str] = Field(default=None, description="Human-readable explanation of why this finding ranked")
 
 class DiscoverySummary(BaseModel):
     rows: int

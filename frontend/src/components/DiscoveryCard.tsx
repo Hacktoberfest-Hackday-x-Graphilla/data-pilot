@@ -37,6 +37,7 @@ export const DiscoveryCard: React.FC<DiscoveryCardProps> = ({
     caution,
     importance,
     discovery_score,
+    rank_reason,
   } = finding;
 
   // Category Configuration
@@ -112,6 +113,7 @@ export const DiscoveryCard: React.FC<DiscoveryCardProps> = ({
   const technicalEntries = Object.entries({
     ...metric,
     discovery_score: discovery_score ? `${discovery_score} / 100` : undefined,
+    rank_reason: rank_reason || undefined,
   }).filter(([, v]) => v !== undefined && typeof v !== 'object');
 
   const rawJsonPayload = JSON.stringify(

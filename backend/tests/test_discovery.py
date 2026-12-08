@@ -432,3 +432,49 @@ def test_cross_type_score_normalization():
     assert ranked_ids.index("dq_3") < ranked_ids.index("dq_4")
 
 
+# 16. Test Top-5 Diversity Lock-In
+def test_top5_diversity_lock_in(discovery_df):
+    summary = dataset_store.add_dataset(discovery_df, filename="sales.csv")
+    engine = DiscoveryEngine()
+    response = engine.discover(summary.dataset_id, max_findings=5)
+
+    assert len(response.findings) == 5
+    distinct_types = {f.type for f in response.findings}
+    assert len(distinct_types) >= 4
+
+
+# 17. Test rank_reason Explainability & Backfill Reason
+def test_rank_reason_populated_and_backfill_reason(discovery_df):
+    summary = dataset_store.add_dataset(discovery_df, filename="sales.csv")
+    engine_probe = DiscoveryEngine()
+    dup_copies, _ = engine_probe._detect_duplicate_columns(discovery_df)
+    num, _, _ = engine_probe._classify_columns(discovery_df, exclude_cols=dup_copies)
+    first_id = engine_probe._discover_correlations(discovery_df, num)[0]["id"]
+
+    mock_provider = MagicMock(spec=BaseLLMProvider)
+    mock_provider.provider_name = "mock_gemini"
+    mock_provider.generate_text.return_value = json.dumps({
+        "selected_findings": [
+            {
+                "candidate_id": first_id,
+                "title": "Selected by LLM",
+                "importance": "high",
+                "explanation": "LLM explanation.",
+                "caution": "LLM caution.",
+            }
+        ]
+    })
+    mock_agent = MagicMock()
+    mock_agent.provider = mock_provider
+
+    engine = DiscoveryEngine(agent_service=mock_agent)
+    response = engine.discover(summary.dataset_id, max_findings=5)
+
+    assert len(response.findings) == 5
+    llm_item = next(f for f in response.findings if f.id == first_id)
+    assert llm_item.rank_reason is not None
+    backfilled = [f for f in response.findings if f.id != first_id]
+    assert all(f.rank_reason and "Deterministic back-fill" in f.rank_reason for f in backfilled)
+
+
+

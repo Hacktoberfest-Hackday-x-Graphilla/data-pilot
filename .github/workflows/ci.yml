@@ -1,0 +1,97 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Install backend dependencies
+        run: pip install -r backend/requirements.txt
+
+      - name: Run pytest suite
+        run: pytest backend/tests -v
+
+      - name: Run discovery benchmark gate (seed 42 at max_findings=5 and 15)
+        working-directory: sample_data
+        run: |
+          python - <<'EOF'
+          import json
+          import sys
+          sys.path.insert(0, "../backend")
+          from fastapi.testclient import TestClient
+          from app.main import app
+          from app.services.dataset_store import dataset_store
+          import score_discovery
+
+          client = TestClient(app)
+          with open("ground_truth.json", encoding="utf-8") as f:
+              truth = json.load(f)
+
+          with open("restaurant_sales.csv", "rb") as f:
+              up = client.post("/api/v1/datasets/upload", files={"file": ("restaurant_sales.csv", f, "text/csv")})
+          up.raise_for_status()
+          dataset_id = up.json()["dataset_id"]
+
+          decoys = set(truth["decoy_columns"])
+          for mf in (5, 15):
+              res = client.post("/api/v1/discovery", json={"dataset_id": dataset_id, "max_findings": mf})
+              res.raise_for_status()
+              findings = res.json()["findings"]
+              score_discovery.score(findings, truth)
+              fp = [
+                  x for x in findings
+                  if x.get("type") != "data_quality" and decoys & set(x.get("columns", []))
+              ]
+              assert len(fp) == 0, f"Expected 0 false positives at max_findings={mf}, got {len(fp)}"
+              if mf == 15:
+                  hits = 0
+                  for p in truth["planted"]:
+                      need = set(p["required_columns"])
+                      for x in findings:
+                          if p["type"] == "data_quality" and x.get("type") != "data_quality":
+                              continue
+                          cols = set(x.get("columns", []))
+                          if need.issubset(cols) or (p.get("min_match") and len(need & cols) >= p["min_match"]):
+                              hits += 1
+                              break
+                  recall_at_15 = hits / len(truth["planted"])
+                  assert recall_at_15 == 1.0, f"Expected recall_at_15 == 1.0, got {recall_at_15}"
+
+          dataset_store.clear()
+          EOF
+
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Lint frontend
+        run: npm run lint
+
+      - name: Build frontend
+        run: npm run build
