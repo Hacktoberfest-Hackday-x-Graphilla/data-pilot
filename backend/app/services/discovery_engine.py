@@ -851,20 +851,20 @@ class DiscoveryEngine:
         total_rows: int,
         total_cols: int,
     ) -> list[DiscoveryFinding]:
-        """Sends deterministically selected candidates to LLM to write clear titles, explanations, and cautions.
+        """Sends deterministically ranked candidates to LLM to select, rank, and explain findings.
 
-        Validates all candidate IDs and backfills any omitted candidates from the deterministic ranking
+        Validates all candidate IDs and backfills any shortfall from the deterministic ranking
         so the LLM never shrinks the requested findings list.
         """
         if not top_candidates or max_findings <= 0:
             return []
 
-        target_candidates = top_candidates[:max_findings]
-        candidate_map = {c["id"]: c for c in target_candidates}
+        requested_count = min(max_findings, len(top_candidates))
+        candidate_map = {c["id"]: c for c in top_candidates}
 
         # Prepare payload for LLM prompt
         prompt_candidates = []
-        for c in target_candidates:
+        for c in top_candidates:
             prompt_candidates.append({
                 "candidate_id": c["id"],
                 "type": c["type"],
@@ -875,32 +875,55 @@ class DiscoveryEngine:
 
         system_instruction = (
             "You are DataPilot's Discovery Reasoning Layer.\n"
-            "Your role is to explain pre-calculated statistical candidate discoveries clearly for the user.\n\n"
-            "STRICT RULES:\n"
-            "1. Output valid JSON ONLY. No markdown conversational filler.\n"
-            "2. You MUST ONLY reference candidate_ids from the provided candidates list. NEVER invent candidate IDs.\n"
-            "3. DO NOT calculate or invent numerical statistics. The Python analysis layer is the single source of truth.\n"
-            "4. NEVER claim causation (do not say 'X causes Y'; use 'is associated with', 'moves together with', 'shows difference across').\n"
-            "5. Include and explain ALL provided candidate_ids in your output without dropping any.\n"
-            "6. Provide a concise, clear explanation and analytical caution for each finding.\n\n"
-            "OUTPUT JSON FORMAT:\n"
+            "You receive pre-calculated statistical candidates. Your only jobs are: (1) select, (2) rank, (3) rewrite titles/explanations/cautions.\n\n"
+            "STRICT RULES (never break):\n"
+            "1. Output valid JSON ONLY. No markdown, no commentary, no code fences.\n"
+            "2. Use ONLY candidate_id values from the provided list. Never invent IDs.\n"
+            "3. Never invent, recalculate, or change any numbers. Python is the single source of truth.\n"
+            "4. Never claim causation. Allowed language: 'is associated with', 'moves together with', "
+            "'differs across', 'shows higher/lower', 'exhibits a pattern'.\n"
+            "5. Return EXACTLY the requested number of findings when enough valid candidates exist. "
+            "Only return fewer if there are genuinely fewer high-quality candidates than requested.\n"
+            "6. Prefer diversity across types. When quality is similar, include different types "
+            "(correlation, group_difference, category_numeric, time_pattern, interaction, data_quality) "
+            "rather than many of the same type.\n\n"
+            "SELECTION PRIORITY (highest -> lowest):\n"
+            "A. Large, statistically clear effects that a domain user would act on "
+            "(strong correlations, large % group differences, high relative spread, clear time peaks/troughs).\n"
+            "B. Data-quality issues that threaten analysis validity "
+            "(high missingness, exact duplicate columns, constant columns, extreme outliers).\n"
+            "C. Non-obvious structure (interactions, category x numeric divergence) even if scores are moderate.\n"
+            "D. Avoid near-duplicates: do not pick two findings that use the exact same column pair "
+            "unless they measure genuinely different phenomena.\n\n"
+            "WRITING RULES:\n"
+            "- title: short, specific, human-readable (name the columns and the direction/effect).\n"
+            "- explanation: 1-2 sentences. State what the numbers show in plain language. No jargon overload.\n"
+            "- caution: 1 sentence. Name the main risk (causation, selection bias, small groups, seasonality, redundancy).\n"
+            "- importance: only 'high', 'medium', or 'low'.\n\n"
+            "OUTPUT FORMAT (exact):\n"
             "{\n"
             '  "selected_findings": [\n'
             "    {\n"
             '      "candidate_id": "corr_001",\n'
-            '      "title": "Strong Positive Relationship Between Age and Purchase Amount",\n'
+            '      "title": "Strong positive link between customer_age and purchase_amount",\n'
             '      "importance": "high",\n'
-            '      "explanation": "Older customers tend to have higher purchase amounts across this dataset.",\n'
-            '      "caution": "This correlation does not establish that age causes higher purchases."\n'
+            '      "explanation": "Across the paired records, higher customer_age is associated with higher purchase_amount.",\n'
+            '      "caution": "Association does not mean age causes higher spending; other factors may drive both."\n'
             "    }\n"
             "  ]\n"
             "}"
         )
 
         user_prompt = (
-            f"Dataset: '{filename}' ({total_rows:,} rows, {total_cols} columns)\n"
-            f"Explain ALL {len(prompt_candidates)} verified candidate discoveries below (keep every candidate_id):\n\n"
-            f"{json.dumps(prompt_candidates, indent=2)}\n"
+            f"Dataset: '{filename}' ({total_rows:,} rows x {total_cols} columns)\n"
+            f"Target: return EXACTLY {requested_count} findings (or fewer only if fewer strong candidates exist).\n\n"
+            "Candidates (already ranked deterministically; you may re-order for insight + diversity):\n"
+            f"{json.dumps(prompt_candidates, indent=2)}\n\n"
+            "Instructions for this run:\n"
+            f"- Select exactly {requested_count} candidate_ids when possible.\n"
+            "- Cover as many different types as quality allows.\n"
+            "- Prefer actionable or validity-threatening findings over weak / redundant ones.\n"
+            "- Rewrite title, explanation, and caution for clarity; keep numbers unchanged.\n"
         )
 
         llm_findings: list[DiscoveryFinding] = []
@@ -909,17 +932,18 @@ class DiscoveryEngine:
                 prompt=user_prompt,
                 system_instruction=system_instruction,
             )
-            llm_findings = self._parse_and_validate_llm_response(raw_text, candidate_map, len(target_candidates))
+            llm_findings = self._parse_and_validate_llm_response(raw_text, candidate_map, requested_count)
         except Exception:
             llm_findings = []
 
-        # Backfill any target candidates omitted or rejected so the LLM cannot shrink the list
-        returned_ids = {f.id for f in llm_findings}
-        missing_candidates = [c for c in target_candidates if c["id"] not in returned_ids]
-        if missing_candidates:
-            llm_findings.extend(self._deterministic_fallback_findings(missing_candidates))
+        # Backfill any shortfall from deterministic ranking so the list never shrinks below requested_count
+        if len(llm_findings) < requested_count:
+            used_ids = {f.id for f in llm_findings}
+            missing_candidates = [c for c in top_candidates if c["id"] not in used_ids]
+            needed = requested_count - len(llm_findings)
+            llm_findings.extend(self._deterministic_fallback_findings(missing_candidates[:needed]))
 
-        return llm_findings[:len(target_candidates)]
+        return llm_findings[:requested_count]
 
     def _parse_and_validate_llm_response(
         self, raw_text: str, candidate_map: dict[str, dict[str, Any]], max_findings: int
