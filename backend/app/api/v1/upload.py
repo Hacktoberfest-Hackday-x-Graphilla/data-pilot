@@ -74,11 +74,6 @@ async def upload_dataset(file: UploadFile = File(...)):
     summary = dataset_store.add_dataset(df, filename=filename)
     return summary
 
-@router.get("", response_model=list[DatasetSummary])
-def list_datasets():
-    """Lists all datasets currently loaded in memory."""
-    return dataset_store.list_datasets()
-
 @router.get("/{dataset_id}", response_model=DatasetSummary)
 def get_dataset_summary(dataset_id: str):
     """Retrieves metadata summary for a dataset."""
@@ -89,14 +84,3 @@ def get_dataset_summary(dataset_id: str):
             detail=f"Dataset with ID '{dataset_id}' not found.",
         )
     return DatasetSummary(**metadata)
-
-@router.delete("/{dataset_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_dataset(dataset_id: str):
-    """Removes a dataset from memory."""
-    deleted = dataset_store.delete_dataset(dataset_id)
-    if not deleted:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Dataset with ID '{dataset_id}' not found.",
-        )
-    return None

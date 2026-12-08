@@ -57,8 +57,9 @@ class DiscoveryEngine:
         meta = dataset_store.get_metadata(dataset_id) or {}
         filename = meta.get("filename", "dataset.csv")
 
-        # 1. Profile and classify columns
-        numeric_cols, categorical_cols, datetime_cols = self._classify_columns(df)
+        # 1. Detect duplicate columns once before sweeps, then classify remaining columns
+        duplicate_copies, duplicate_pairs = self._detect_duplicate_columns(df)
+        numeric_cols, categorical_cols, datetime_cols = self._classify_columns(df, exclude_cols=duplicate_copies)
 
         # 2. Generate candidate findings across all discovery categories
         candidates: list[dict[str, Any]] = []
@@ -80,13 +81,21 @@ class DiscoveryEngine:
         candidates.extend(self._discover_interactions(df, categorical_cols, numeric_cols))
 
         # Category 6: Data Quality Discoveries
-        candidates.extend(self._discover_data_quality(df, numeric_cols))
+        candidates.extend(
+            self._discover_data_quality(
+                df,
+                numeric_cols,
+                exclude_cols=duplicate_copies,
+                duplicate_pairs=duplicate_pairs,
+            )
+        )
 
         candidates_examined = len(candidates)
 
         # 3. Deterministic Ranking & Redundancy Filtering (BEFORE LLM)
         ranked_candidates = self._rank_candidates(candidates)
-        top_candidates = ranked_candidates[:15]  # Send top 15 to reasoning layer
+        pool_size = max(15, max_findings)
+        top_candidates = ranked_candidates[:pool_size]  # Pool for visualization & reasoning layer
 
         # Build verified, bounded visualizations deterministically from raw dataset
         for c in top_candidates:
@@ -117,18 +126,66 @@ class DiscoveryEngine:
         )
 
     # -------------------------------------------------------------------------
-    # Column Classification
+    # Column Classification & Pre-Sweep Filtering
     # -------------------------------------------------------------------------
-    def _classify_columns(self, df: pd.DataFrame) -> tuple[list[str], list[str], list[str]]:
+    def _detect_duplicate_columns(self, df: pd.DataFrame) -> tuple[set[str], list[tuple[str, list[str]]]]:
+        """Detects exact duplicate columns once so copies are reported in data quality and excluded from sweeps."""
+        duplicate_copies: set[str] = set()
+        grouped_copies: dict[str, list[str]] = {}
+        buckets: dict[tuple[str, int], list[str]] = {}
+
+        for col in df.columns:
+            series = df[col]
+            try:
+                sig = hash(pd.util.hash_pandas_object(series, index=False).to_numpy().tobytes())
+            except TypeError:
+                sig = hash(tuple(str(v) for v in series.tolist()))
+            bucket_key = (str(series.dtype), sig)
+
+            matched_canonical = None
+            for existing_col in buckets.get(bucket_key, []):
+                if df[existing_col].equals(series):
+                    matched_canonical = existing_col
+                    break
+
+            if matched_canonical is not None:
+                duplicate_copies.add(col)
+                grouped_copies.setdefault(matched_canonical, []).append(col)
+            else:
+                buckets.setdefault(bucket_key, []).append(col)
+
+        duplicate_groups = [(canonical, copies) for canonical, copies in grouped_copies.items()]
+        return duplicate_copies, duplicate_groups
+
+    def _is_id_like_column(self, col_name: str) -> bool:
+        """Identifies ID-like column names that should be excluded from statistical sweeps."""
+        name_lower = str(col_name).strip().lower()
+        return bool(
+            re.search(
+                r"(?:^|[_\-\s])(?:id|uuid|guid)$|^id(?:[_\-\s]|$)|^unnamed:\s*\d+$|^row_?(?:num|no|number|index)$",
+                name_lower,
+            )
+        )
+
+    def _classify_columns(
+        self, df: pd.DataFrame, exclude_cols: Optional[set[str]] = None
+    ) -> tuple[list[str], list[str], list[str]]:
         """Identifies usable numeric, categorical, and datetime columns."""
         numeric_cols = []
         categorical_cols = []
         datetime_cols = []
+        excluded = exclude_cols or set()
 
         for col in df.columns:
+            if col in excluded:
+                continue
             series = df[col]
             non_null = series.dropna()
             if len(non_null) == 0:
+                continue
+
+            # Skip ID-like columns from numeric/categorical/time sweeps
+            if self._is_id_like_column(col):
                 continue
 
             # Check Datetime
@@ -577,17 +634,26 @@ class DiscoveryEngine:
     # -------------------------------------------------------------------------
     # 6. Data Quality Discoveries
     # -------------------------------------------------------------------------
-    def _discover_data_quality(self, df: pd.DataFrame, numeric_cols: list[str]) -> list[dict[str, Any]]:
+    def _discover_data_quality(
+        self,
+        df: pd.DataFrame,
+        numeric_cols: list[str],
+        exclude_cols: Optional[set[str]] = None,
+        duplicate_pairs: Optional[list[tuple[str, list[str]]]] = None,
+    ) -> list[dict[str, Any]]:
         """Flags potential data quality issues: high missingness, constant columns, duplicate variables, outliers."""
         candidates = []
         cand_idx = 1
         total_rows = len(df)
+        excluded = exclude_cols or set()
 
         if total_rows == 0:
             return candidates
 
         # A. High Missingness
         for col in df.columns:
+            if col in excluded:
+                continue
             null_count = int(df[col].isna().sum())
             null_pct = round((null_count / total_rows) * 100.0, 1)
             if null_pct >= 25.0:
@@ -618,6 +684,8 @@ class DiscoveryEngine:
 
         # B. Constant Columns
         for col in df.columns:
+            if col in excluded:
+                continue
             non_null = df[col].dropna()
             if len(non_null) > 0 and non_null.nunique() == 1:
                 const_val = _sanitize_val(non_null.iloc[0])
@@ -643,25 +711,24 @@ class DiscoveryEngine:
                 cand_idx += 1
 
         # C. Identical or Redundant Columns
-        col_list = list(df.columns)
-        for i in range(len(col_list)):
-            for j in range(i + 1, len(col_list)):
-                c1 = col_list[i]
-                c2 = col_list[j]
-                if df[c1].equals(df[c2]):
-                    candidates.append({
-                        "id": f"dq_dup_{cand_idx:03d}",
-                        "type": "data_quality",
-                        "title": f"Possible Data Quality Issue: Identical Columns '{c1}' & '{c2}'",
-                        "columns": [c1, c2],
-                        "metric": {"is_exact_duplicate": True},
-                        "evidence": {"column_1": c1, "column_2": c2, "identical": True},
-                        "explanation": f"Columns '{c1}' and '{c2}' have 100% identical values across all rows, indicating redundant data.",
-                        "caution": "One of these columns may be redundant or an unversioned copy of the other.",
-                        "importance": "high",
-                        "discovery_score": 72.0,
-                    })
-                    cand_idx += 1
+        if duplicate_pairs is None:
+            _, duplicate_pairs = self._detect_duplicate_columns(df)
+        for canonical, copies in duplicate_pairs:
+            cols = [canonical, *copies]
+            copy_names = ", ".join(f"'{c}'" for c in copies)
+            candidates.append({
+                "id": f"dq_dup_{cand_idx:03d}",
+                "type": "data_quality",
+                "title": f"Possible Data Quality Issue: Identical Columns '{canonical}' & {copy_names}",
+                "columns": cols,
+                "metric": {"is_exact_duplicate": True, "duplicate_count": len(copies)},
+                "evidence": {"column_1": canonical, "duplicates": copies, "identical": True},
+                "explanation": f"Column '{canonical}' and duplicate column(s) {copy_names} have 100% identical values across all rows, indicating redundant data.",
+                "caution": "Duplicate columns add no new information and can skew rankings if not deduplicated.",
+                "importance": "high",
+                "discovery_score": 72.0,
+            })
+            cand_idx += 1
 
 
         # D. Extreme Statistical Outliers
@@ -754,18 +821,16 @@ class DiscoveryEngine:
         ranked: list[dict[str, Any]] = []
         seen_ids: set[str] = set()
 
-        # Pass 1: Ensure top 3 from each category are promoted
-        for pass_round in range(3):
+        # Pass 1: Guarantee at least one top candidate per finding type that has candidates
+        for cat_type in priority_order:
+            cat_list = by_type.get(cat_type, [])
+            if cat_list:
+                cand = cat_list[0]
+                if cand["id"] not in seen_ids:
+                    ranked.append(cand)
+                    seen_ids.add(cand["id"])
 
-            for cat_type in priority_order:
-                cat_list = by_type.get(cat_type, [])
-                if len(cat_list) > pass_round:
-                    cand = cat_list[pass_round]
-                    if cand["id"] not in seen_ids:
-                        ranked.append(cand)
-                        seen_ids.add(cand["id"])
-
-        # Pass 2: Fill remainder ordered by discovery score
+        # Pass 2: Fill remainder ordered strictly by discovery score
         adjusted.sort(key=lambda c: c.get("discovery_score", 0.0), reverse=True)
         for item in adjusted:
             if item["id"] not in seen_ids:
@@ -786,18 +851,20 @@ class DiscoveryEngine:
         total_rows: int,
         total_cols: int,
     ) -> list[DiscoveryFinding]:
-        """Sends top candidate statistical evidence to LLM reasoning layer to select and explain findings.
+        """Sends deterministically selected candidates to LLM to write clear titles, explanations, and cautions.
 
-        Validates all candidate IDs and falls back cleanly to deterministic outputs if LLM fails.
+        Validates all candidate IDs and backfills any omitted candidates from the deterministic ranking
+        so the LLM never shrinks the requested findings list.
         """
-        if not top_candidates:
+        if not top_candidates or max_findings <= 0:
             return []
 
-        candidate_map = {c["id"]: c for c in top_candidates}
+        target_candidates = top_candidates[:max_findings]
+        candidate_map = {c["id"]: c for c in target_candidates}
 
         # Prepare payload for LLM prompt
         prompt_candidates = []
-        for c in top_candidates:
+        for c in target_candidates:
             prompt_candidates.append({
                 "candidate_id": c["id"],
                 "type": c["type"],
@@ -808,14 +875,14 @@ class DiscoveryEngine:
 
         system_instruction = (
             "You are DataPilot's Discovery Reasoning Layer.\n"
-            "Your role is to analyze pre-calculated statistical candidate discoveries and select the most insightful findings for the user.\n\n"
+            "Your role is to explain pre-calculated statistical candidate discoveries clearly for the user.\n\n"
             "STRICT RULES:\n"
             "1. Output valid JSON ONLY. No markdown conversational filler.\n"
             "2. You MUST ONLY reference candidate_ids from the provided candidates list. NEVER invent candidate IDs.\n"
             "3. DO NOT calculate or invent numerical statistics. The Python analysis layer is the single source of truth.\n"
             "4. NEVER claim causation (do not say 'X causes Y'; use 'is associated with', 'moves together with', 'shows difference across').\n"
-            "5. Select the top most valuable discoveries (up to the requested count).\n"
-            "6. Provide a concise, clear explanation of why each finding matters.\n\n"
+            "5. Include and explain ALL provided candidate_ids in your output without dropping any.\n"
+            "6. Provide a concise, clear explanation and analytical caution for each finding.\n\n"
             "OUTPUT JSON FORMAT:\n"
             "{\n"
             '  "selected_findings": [\n'
@@ -832,27 +899,27 @@ class DiscoveryEngine:
 
         user_prompt = (
             f"Dataset: '{filename}' ({total_rows:,} rows, {total_cols} columns)\n"
-            f"Select up to {max_findings} most valuable discoveries from these verified candidate findings:\n\n"
+            f"Explain ALL {len(prompt_candidates)} verified candidate discoveries below (keep every candidate_id):\n\n"
             f"{json.dumps(prompt_candidates, indent=2)}\n"
         )
 
-        llm_findings = []
+        llm_findings: list[DiscoveryFinding] = []
         try:
             raw_text = self.agent_service.provider.generate_text(
                 prompt=user_prompt,
                 system_instruction=system_instruction,
             )
-            llm_findings = self._parse_and_validate_llm_response(raw_text, candidate_map, max_findings)
+            llm_findings = self._parse_and_validate_llm_response(raw_text, candidate_map, len(target_candidates))
         except Exception:
-            # Fall back cleanly if provider raises or fails
             llm_findings = []
 
-        # If LLM returned valid selections, return them
-        if llm_findings:
-            return llm_findings
+        # Backfill any target candidates omitted or rejected so the LLM cannot shrink the list
+        returned_ids = {f.id for f in llm_findings}
+        missing_candidates = [c for c in target_candidates if c["id"] not in returned_ids]
+        if missing_candidates:
+            llm_findings.extend(self._deterministic_fallback_findings(missing_candidates))
 
-        # Fallback cleanly to deterministic selections
-        return self._deterministic_fallback_findings(top_candidates[:max_findings])
+        return llm_findings[:len(target_candidates)]
 
     def _parse_and_validate_llm_response(
         self, raw_text: str, candidate_map: dict[str, dict[str, Any]], max_findings: int

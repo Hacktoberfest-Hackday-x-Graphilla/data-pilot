@@ -15,7 +15,7 @@ class Settings(BaseSettings):
 
     # Gemini configuration
     GEMINI_API_KEY: str = ""
-    GEMINI_MODEL: str = "gemini-3-flash-preview"
+    GEMINI_MODEL: str = "gemini-3.5-flash-lite"
     
     # Gemma configuration (OpenAI-compatible)
     GEMMA_MODEL: str = "gemma2-9b-it"

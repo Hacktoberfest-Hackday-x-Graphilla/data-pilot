@@ -95,7 +95,7 @@ datapoilot/
 │   │   ├── tools/               # Modular analytical tools (profiling, correlations, etc.)
 │   │   ├── config.py            # Pydantic Settings & environment variables
 │   │   └── main.py              # FastAPI app initialization & CORS middleware
-│   └── tests/                   # 42 comprehensive pytest unit & integration tests
+│   └── tests/                   # 51 comprehensive pytest unit & integration tests
 │
 ├── frontend/
 │   ├── src/
@@ -135,10 +135,6 @@ datapoilot/
   - **Response (201)**: `DatasetSummary` (`dataset_id`, `filename`, `row_count`, `column_count`, `columns`, `memory_mb`, `created_at`)
 - **`GET /api/v1/datasets/{dataset_id}`**
   - Returns `DatasetSummary` for the loaded dataset.
-- **`GET /api/v1/datasets`**
-  - Returns list of all datasets currently loaded in memory.
-- **`DELETE /api/v1/datasets/{dataset_id}`**
-  - Removes dataset from memory (HTTP 204).
 - **`POST /api/v1/datasets/{dataset_id}/profile`**
   - Runs full profiling returning `ProfileReport` (column types, null counts, unique counts, sample rows, duplicates).
 
@@ -211,7 +207,7 @@ AI_PROVIDER=gemini
 
 # Google Gemini Configuration
 GEMINI_API_KEY=your_gemini_api_key_here
-GEMINI_MODEL=gemini-3-flash-preview
+GEMINI_MODEL=gemini-3.5-flash-lite
 
 # Optional: Groq / OpenAI-compatible Gemma Configuration
 GEMMA_API_KEY=your_groq_api_key_here
@@ -256,7 +252,7 @@ Open your browser to `http://localhost:5173`. The Vite development server automa
 ## 🧪 Testing & Verification
 
 ### Running Backend Tests
-The backend test suite includes 42 tests covering API endpoints, dataset ingestion, all 6 discovery algorithms, LLM candidate validation, and error fallback modes:
+The backend test suite includes 51 tests covering API endpoints, dataset ingestion, all 6 discovery algorithms, LLM candidate validation, and error fallback modes:
 ```bash
 # From repository root:
 pytest backend/tests -v

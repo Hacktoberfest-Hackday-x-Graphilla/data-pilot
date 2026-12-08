@@ -338,3 +338,75 @@ def test_discovery_api_endpoints(discovery_df):
     # 404 for non-existent dataset
     res_404 = client.post("/api/v1/discovery", json={"dataset_id": "non-existent-uuid"})
     assert res_404.status_code == 404
+
+
+# 12. Test Duplicate Columns Excluded from Downstream Sweeps
+def test_duplicate_columns_excluded_from_other_sweeps(discovery_df):
+    summary = dataset_store.add_dataset(discovery_df, filename="sales.csv")
+    engine = DiscoveryEngine()
+    response = engine.discover(summary.dataset_id, max_findings=20)
+
+    # age_copy duplicates customer_age: must appear in data_quality, never in non-dq findings
+    non_dq_cols = [col for f in response.findings if f.type != "data_quality" for col in f.columns]
+    assert "age_copy" not in non_dq_cols
+    assert any(f.type == "data_quality" and "age_copy" in f.columns for f in response.findings)
+
+
+# 13. Test ID-Like Columns Excluded from Numeric/Time Sweeps
+def test_id_like_columns_excluded_from_numeric_and_time_sweeps():
+    n = 40
+    df = pd.DataFrame({
+        "order_id": list(range(1, n + 1)),
+        "user_uuid": list(range(1000, 1000 + n)),
+        "timestamp": [f"2026-03-{(i % 20) + 1:02d} {9 + (i % 12):02d}:00:00" for i in range(n)],
+        "amount": [100.0 if (9 + (i % 12)) >= 18 else 40.0 for i in range(n)],
+    })
+    summary = dataset_store.add_dataset(df, filename="orders.csv")
+    engine = DiscoveryEngine()
+    response = engine.discover(summary.dataset_id, max_findings=10)
+
+    all_cols = [col for f in response.findings for col in f.columns]
+    assert "order_id" not in all_cols
+    assert "user_uuid" not in all_cols
+
+
+# 14. Test LLM Shrink Protection Backfills to Requested Count
+def test_llm_shrink_protection_backfills_to_max_findings(discovery_df):
+    summary = dataset_store.add_dataset(discovery_df, filename="sales.csv")
+
+    mock_provider = MagicMock(spec=BaseLLMProvider)
+    mock_provider.provider_name = "mock_gemini"
+    # Return only 1 valid finding (plus 1 hallucinated ID) even though max_findings=6
+    engine_probe = DiscoveryEngine()
+    dup_copies, dup_pairs = engine_probe._detect_duplicate_columns(discovery_df)
+    num, cat, dt = engine_probe._classify_columns(discovery_df, exclude_cols=dup_copies)
+    cands = engine_probe._discover_correlations(discovery_df, num)
+    first_id = cands[0]["id"]
+
+    mock_provider.generate_text.return_value = json.dumps({
+        "selected_findings": [
+            {
+                "candidate_id": first_id,
+                "title": "Custom LLM Title",
+                "importance": "high",
+                "explanation": "Custom LLM explanation.",
+                "caution": "Custom caution.",
+            },
+            {
+                "candidate_id": "FAKE_ID_123",
+                "title": "Should be ignored",
+            },
+        ]
+    })
+
+    mock_agent = MagicMock()
+    mock_agent.provider = mock_provider
+
+    engine = DiscoveryEngine(agent_service=mock_agent)
+    response = engine.discover(summary.dataset_id, max_findings=6)
+
+    assert len(response.findings) == 6
+    assert "FAKE_ID_123" not in [f.id for f in response.findings]
+    first_finding = next(f for f in response.findings if f.id == first_id)
+    assert first_finding.title == "Custom LLM Title"
+

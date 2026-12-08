@@ -106,3 +106,18 @@ def test_upload_excel_file():
     assert summary["column_count"] == 3
     assert "revenue" in summary["columns"]
 
+
+def test_list_and_delete_endpoints_disabled():
+    csv_content = b"a,b\n1,2\n3,4\n"
+    upload_res = client.post(
+        "/api/v1/datasets/upload",
+        files={"file": ("secret.csv", io.BytesIO(csv_content), "text/csv")},
+    )
+    assert upload_res.status_code == 201
+    dataset_id = upload_res.json()["dataset_id"]
+
+    # Public listing and deletion are disabled to prevent cross-user exposure
+    assert client.get("/api/v1/datasets").status_code in (404, 405)
+    assert client.delete(f"/api/v1/datasets/{dataset_id}").status_code in (404, 405)
+
+
